@@ -3,6 +3,7 @@ import * as __cjsModule1 from './authCookie.js';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.models.js';
 import * as authDbc from '../dbc/auth.dbc.js';
+import getCorsOrigins from './corsOrigins.js';
 
 const { AUTH_COOKIE_NAME } = __cjsModule1;
 
@@ -16,10 +17,7 @@ const getCookieToken = (header = '') => {
 };
 
 const initializeRealtime = (httpServer) => {
-  const isProduction = process.env.NODE_ENV === 'production';
-  const allowedOrigins = isProduction
-    ? (process.env.FRONTEND_URL || '').split(',').map((value) => value.trim()).filter(Boolean)
-    : ['http://localhost:5173', 'http://localhost:3000'];
+  const allowedOrigins = getCorsOrigins();
 
   io = new Server(httpServer, {
     cors: { origin: allowedOrigins, credentials: true },

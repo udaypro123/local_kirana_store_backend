@@ -30,13 +30,15 @@ import rateLimit from 'express-rate-limit';
 import http from 'node:http';
 import connectDB from './config/db.js';
 import errorHandler from './middleware/errorHandler.middleware.js';
+import getCorsOrigins from './utils/corsOrigins.js';
 
 const { getUploadRoot } = __cjsModule19;
 const { initializeRealtime } = __cjsModule20;
 
 const app = express();
-const isProduction = process.env.NODE_ENV === 'production';
-const isDevelopment = process.env.NODE_ENV === 'development';
+const isProduction = process.env.NODE_ENV === 'production'
+  || process.env.VERCEL_ENV === 'production';
+const isDevelopment = !isProduction;
 
 if (isProduction) {
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32 ||
@@ -48,15 +50,14 @@ if (isProduction) {
   }
 }
 
+const allowedOrigins = getCorsOrigins();
+
 connectDB();
 
 // Security middleware
 app.use(helmet());
 app.use(cors({
   origin: (origin, callback) => {
-    const allowedOrigins = isProduction
-      ? process.env.FRONTEND_URL.split(',').map((value) => value.trim()).filter(Boolean)
-      : ['http://localhost:5173', 'http://localhost:3000'];
     return callback(null, !origin || allowedOrigins.includes(origin));
   },
   credentials: true
@@ -132,6 +133,10 @@ app.use('/api/notifications', __route17);
 app.use('/api/communications', __route18);
 
 // Health check
+app.get('/', (req, res) => {
+  res.json({ success: true, message: 'KiranaGo backend is running', health: '/api/health' });
+});
+
 app.get('/api/health', (req, res) => {
   res.json({ success: true, message: 'storeHub API is running', timestamp: new Date() });
 });
