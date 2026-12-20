@@ -7,7 +7,7 @@ const getAuthCookieOptions = () => {
   return {
     httpOnly: true,
     secure: isProduction,
-    sameSite: process.env.AUTH_COOKIE_SAME_SITE || (isProduction ? 'none' : 'lax'),
+    sameSite: isProduction ? 'none' : process.env.AUTH_COOKIE_SAME_SITE || 'lax',
     path: '/'
   };
 };
