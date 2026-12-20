@@ -89,13 +89,15 @@ export const getProducts = async (req, res) => {
     if (sort === 'stock_low') sortObj = { stock: 1 };
     if (sort === 'bestselling') sortObj = { totalSold: -1 };
 
-    const total = await Product.countDocuments(query);
-    const products = await Product.find(query)
-      .populate('category', 'name nameHi')
-      .populate('supplier', 'name')
-      .sort(sortObj)
-      .skip(pagination.skip)
-      .limit(pagination.limit);
+    const [total, products] = await Promise.all([
+      Product.countDocuments(query),
+      Product.find(query)
+        .populate('category', 'name nameHi')
+        .populate('supplier', 'name')
+        .sort(sortObj)
+        .skip(pagination.skip)
+        .limit(pagination.limit)
+    ]);
 
     res.json({
       success: true,

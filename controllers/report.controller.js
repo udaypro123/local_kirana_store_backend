@@ -22,7 +22,7 @@ export const getDashboard = async (req, res) => {
 
     const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
 
-    const [todaySales, weekSales, monthSales, totalCredit, topProducts, lowStock] = await Promise.all([
+    const [todaySales, weekSales, monthSales, totalCredit, topProducts, lowStock, profitData] = await Promise.all([
       // Today's sales
       Bill.aggregate([
         { $match: { shop: shopId, status: 'completed', createdAt: { $gte: today, $lt: tomorrow } } },
@@ -85,36 +85,34 @@ export const getDashboard = async (req, res) => {
       })
         .select('name stock minStockAlert unit')
         .sort({ stock: 1 })
-        .limit(10)
-    ]);
-
-    // Profit estimation (this month)
-    const profitData = await Bill.aggregate([
-      { $match: { shop: shopId, status: 'completed', createdAt: { $gte: monthStart } } },
-      { $unwind: '$items' },
-      {
-        $lookup: {
-          from: 'products',
-          localField: 'items.product',
-          foreignField: '_id',
-          as: 'productInfo'
-        }
-      },
-      { $unwind: { path: '$productInfo', preserveNullAndEmptyArrays: true } },
-      {
-        $group: {
-          _id: null,
-          revenue: { $sum: '$items.total' },
-          cost: {
-            $sum: {
-              $multiply: [
-                { $ifNull: ['$productInfo.purchasePrice', 0] },
-                '$items.quantity'
-              ]
+        .limit(10),
+      Bill.aggregate([
+        { $match: { shop: shopId, status: 'completed', createdAt: { $gte: monthStart } } },
+        { $unwind: '$items' },
+        {
+          $lookup: {
+            from: 'products',
+            localField: 'items.product',
+            foreignField: '_id',
+            as: 'productInfo'
+          }
+        },
+        { $unwind: { path: '$productInfo', preserveNullAndEmptyArrays: true } },
+        {
+          $group: {
+            _id: null,
+            revenue: { $sum: '$items.total' },
+            cost: {
+              $sum: {
+                $multiply: [
+                  { $ifNull: ['$productInfo.purchasePrice', 0] },
+                  '$items.quantity'
+                ]
+              }
             }
           }
         }
-      }
+      ])
     ]);
 
     res.json({

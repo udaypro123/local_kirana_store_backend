@@ -24,12 +24,15 @@ const protect = asyncHandler(async (req, res, next) => {
     return res.status(401).json({ success: false, message: 'Token invalid or expired' });
   }
 
-  if (await authDbc.isTokenBlacklisted(token)) {
+  const [isBlacklisted, user] = await Promise.all([
+    authDbc.isTokenBlacklisted(token),
+    User.findById(decoded.id)
+      .select('-password -otp -refreshToken +tokenVersion')
+  ]);
+
+  if (isBlacklisted) {
     return res.status(401).json({ success: false, message: 'Token has been revoked' });
   }
-
-  const user = await User.findById(decoded.id)
-    .select('-password -otp -refreshToken +tokenVersion');
 
   if (!user || decoded.tokenVersion !== user.tokenVersion) {
     return res.status(401).json({ success: false, message: 'Token invalid or expired' });
