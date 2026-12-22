@@ -51,7 +51,7 @@ export const updateLocationFromAddressValidation = [
 export const createAccountValidation = [
   body('name').trim().notEmpty().withMessage('Name is required'),
   body('phone').matches(/^[6-9]\d{9}$/).withMessage('Valid phone number required'),
-  body('accountType').isIn(['shopowner', 'supplier']).withMessage('accountType must be shopowner or supplier'),
+  body('accountType').isIn(['shopowner', 'supplier', 'staff']).withMessage('accountType must be shopowner, supplier or staff'),
   body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
   body('permissions').optional().isArray().withMessage('permissions must be an array'),
   body('shopName').optional().trim(),

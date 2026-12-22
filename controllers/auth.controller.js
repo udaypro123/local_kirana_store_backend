@@ -124,16 +124,19 @@ export const createManagedAccount = async (req, res) => {
       });
     } else {
       if (!req.user.shop) {
-        return res.status(403).json({ success: false, message: 'A shop owner account is required to create supplier access' });
+        return res.status(403).json({ success: false, message: 'A shop owner account is required to create shop team access' });
       }
 
-      let supplierProfile = await Supplier.findOne({ shop: req.user.shop, phone }).select('_id');
-      if (!supplierProfile) {
-        supplierProfile = await Supplier.create({
-          shop: req.user.shop,
-          name,
-          phone
-        });
+      let supplierProfile = null;
+      if (accountType === 'supplier') {
+        supplierProfile = await Supplier.findOne({ shop: req.user.shop, phone }).select('_id');
+        if (!supplierProfile) {
+          supplierProfile = await Supplier.create({
+            shop: req.user.shop,
+            name,
+            phone
+          });
+        }
       }
 
       userData = {
@@ -143,9 +146,11 @@ export const createManagedAccount = async (req, res) => {
         role: 'staff',
         permissions: Array.isArray(permissions) && permissions.length > 0
           ? permissions
-          : ['inventory', 'products'],
+          : accountType === 'supplier'
+            ? ['inventory', 'products']
+            : ['billing', 'inventory', 'customers', 'products'],
         shop: req.user.shop,
-        supplierProfile: supplierProfile._id
+        ...(supplierProfile ? { supplierProfile: supplierProfile._id } : {})
       };
     }
 
@@ -153,7 +158,7 @@ export const createManagedAccount = async (req, res) => {
 
     res.status(201).json({
       success: true,
-      message: `${accountType === 'supplier' ? 'Supplier' : 'Shop owner'} account created`,
+      message: `${accountType === 'supplier' ? 'Supplier' : accountType === 'staff' ? 'Shop staff' : 'Shop owner'} account created`,
       data: {
         user: {
           id: managedUser._id,
@@ -169,6 +174,25 @@ export const createManagedAccount = async (req, res) => {
     return controllerError(res, error);
   }
 };
+
+// @desc    List staff and supplier accounts for the current shop
+// @route   GET /api/auth/shop-team
+export const listShopTeam = asyncHandler(async (req, res) => {
+  if (!req.user.shop) {
+    return res.status(403).json({ success: false, message: 'A shop owner account is required' });
+  }
+
+  const users = await User.find({
+    shop: req.user.shop,
+    role: 'staff'
+  })
+    .select('name phone role permissions supplierProfile isActive lastLogin createdAt')
+    .populate('supplierProfile', 'name phone')
+    .sort({ createdAt: -1 })
+    .lean();
+
+  return res.json({ success: true, data: users });
+});
 
 // @desc    Login with phone + password
 // @route   POST /api/auth/login

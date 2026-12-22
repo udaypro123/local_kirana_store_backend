@@ -7,6 +7,7 @@ import {
   verifyOTP,
   forgotPassword,
   getMe,
+  listShopTeam,
   updateLocation,
   updateLocationFromAddress,
   changePassword,
@@ -47,6 +48,7 @@ router.get('/me', protect, getMe);
 router.post('/location', protect, authorize('customer'), updateLocationValidation, updateLocation);
 router.post('/location/address', protect, authorize('customer'), updateLocationFromAddressValidation, updateLocationFromAddress);
 router.post('/create-account', protect, authorize('admin', 'shopOwner'), createAccountValidation, createManagedAccount);
+router.get('/shop-team', protect, authorize('shopOwner'), listShopTeam);
 router.put('/change-password', protect, changePasswordValidation, changePassword);
 router.delete('/account', protect, deleteAccount);
 router.post('/logout', protect, logout);

@@ -62,8 +62,6 @@ const checkPermission = (permission) => (req, res, next) => {
   if (req.user.role === 'admin' || req.user.role === 'shopOwner') return next();
 
   const userPermissions = Array.isArray(req.user.permissions) ? req.user.permissions : [];
-  if (req.user.role === 'staff' && permission === 'products') return next();
-
   if (!userPermissions.includes(permission)) {
     return res.status(403).json({
       success: false,
