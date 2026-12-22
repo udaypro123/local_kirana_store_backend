@@ -32,13 +32,34 @@ const assertThreadAccess = async (user, requirementId) => {
 const listThreads = async (user) => {
   const requirements = await Requirement.find(getThreadFilter(user))
     .populate('shop', 'name')
-    .populate('user', 'name')
+    .populate('user', 'name phone')
     .sort({ updatedAt: -1, _id: -1 })
     .limit(100)
     .lean();
 
   if (!requirements.length) return [];
-  const requirementIds = requirements.map(({ _id }) => _id);
+  const grouped = new Map();
+  for (const requirement of requirements) {
+    const shopId = requirement.shop?._id?.toString() || requirement.shop?.toString();
+    const customerId = requirement.user?._id?.toString() || requirement.user?.toString();
+    const key = `${shopId}:${customerId}`;
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(requirement);
+  }
+
+  const groupedThreads = [...grouped.values()].map((items) => {
+    const sorted = [...items].sort((a, b) =>
+      new Date(b.updatedAt) - new Date(a.updatedAt) || b._id.toString().localeCompare(a._id.toString())
+    );
+    const latest = sorted[0];
+    return {
+      ...latest,
+      requirementIds: sorted.map((item) => item._id),
+      threadKey: `${latest.shop._id || latest.shop}:${latest.user._id || latest.user}`
+    };
+  });
+
+  const requirementIds = groupedThreads.flatMap((thread) => thread.requirementIds);
   const latestMessages = await CommunicationMessage.aggregate([
     { $match: { requirement: { $in: requirementIds } } },
     { $sort: { createdAt: -1, _id: -1 } },
@@ -48,15 +69,28 @@ const listThreads = async (user) => {
     latestMessages.map(({ _id, message }) => [_id.toString(), message])
   );
 
-  return requirements.map((requirement) => ({
-    ...requirement,
-    lastMessage: lastMessageByRequirement.get(requirement._id.toString()) || null
-  }));
+  return groupedThreads.map((thread) => {
+    const threadMessages = thread.requirementIds
+      .map((id) => lastMessageByRequirement.get(id.toString()))
+      .filter(Boolean)
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    return {
+      ...thread,
+      lastMessage: threadMessages[0] || null
+    };
+  }).sort((a, b) =>
+    new Date(b.lastMessage?.createdAt || b.updatedAt) - new Date(a.lastMessage?.createdAt || a.updatedAt)
+  );
 };
 
 const listMessages = async (user, requirementId) => {
-  await assertThreadAccess(user, requirementId);
-  return CommunicationMessage.find({ requirement: requirementId })
+  const anchor = await assertThreadAccess(user, requirementId);
+  const relatedRequirements = await Requirement.find({
+    shop: anchor.shop._id,
+    user: anchor.user
+  }).select('_id').lean();
+  const relatedIds = relatedRequirements.map((item) => item._id);
+  return CommunicationMessage.find({ requirement: { $in: relatedIds } })
     .sort({ createdAt: -1, _id: -1 })
     .limit(200)
     .lean()
