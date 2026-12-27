@@ -8,18 +8,21 @@ const listActiveShops = async (
   businessCategoryId,
   distanceKm = DEFAULT_NEARBY_SHOP_DISTANCE_KM
 ) => {
-  const filter = {
-    isActive: true,
-    location: {
+  const filter = { isActive: true };
+  if (distanceKm !== null) {
+    filter.location = {
       $nearSphere: {
         $geometry: { type: 'Point', coordinates },
         $maxDistance: distanceKm * 1000
       }
     }
-  };
+  }
   if (businessCategoryId) filter.businessCategory = businessCategoryId;
 
-  const shops = await Shop.find(filter)
+  const shopQuery = Shop.find(filter);
+  if (distanceKm === null) shopQuery.sort({ name: 1 });
+
+  const shops = await shopQuery
     .select('name logo address phone timing businessCategory owner gstNumber upiId services')
     .populate({
       path: 'owner',

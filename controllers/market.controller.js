@@ -2,9 +2,15 @@ import Product from '../models/Product.models.js';
 import Supplier from '../models/Supplier.models.js';
 import Order from '../models/Order.models.js';
 import User from '../models/User.models.js';
+import Shop from '../models/Shop.models.js';
 import * as notificationDbc from '../dbc/notification.dbc.js';
 import searchPattern from '../utils/searchPattern.js';
 import getPagination from '../utils/pagination.js';
+import { addShopToCustomerCache, deleteCachedKeys, getCachedJson, setCachedJson } from '../services/cache.service.js';
+import {
+  customerOrdersKey,
+  customerSelectedShopKey
+} from '../cache/cacheKeys.js';
 
 const getSupplierProfileForUser = async (user) => {
   if (user.supplierProfile) return user.supplierProfile;
@@ -19,6 +25,96 @@ const getSupplierProfileForUser = async (user) => {
 const generateOrderNumber = async (supplierId) => {
   const count = await Order.countDocuments({ supplier: supplierId });
   return `ORD-${String(count + 1).padStart(6, '0')}`;
+};
+
+// @desc    List every active shop for customer assistants
+// @route   GET /api/market/shops
+export const getAllShopsForCustomers = async (req, res) => {
+  try {
+    if (req.user.role !== 'customer') {
+      return res.status(403).json({ success: false, message: 'Only customers can list shops' });
+    }
+
+    const shops = await Shop.find({ isActive: true })
+      .select('name logo address phone timing businessCategory owner')
+      .populate({
+        path: 'owner',
+        match: { role: 'shopOwner', isActive: true },
+        select: 'name'
+      })
+      .populate('businessCategory', 'name nameHi slug')
+      .sort({ name: 1 })
+      .lean();
+
+    const activeShops = shops.filter((shop) => shop.owner);
+    const shopIds = activeShops.map((shop) => shop._id);
+    const counts = shopIds.length
+      ? await Product.aggregate([
+          { $match: { shop: { $in: shopIds }, isActive: true, stock: { $gt: 0 } } },
+          { $group: { _id: '$shop', count: { $sum: 1 } } }
+        ])
+      : [];
+    const countMap = new Map(counts.map(({ _id, count }) => [_id.toString(), count]));
+
+    res.json({
+      success: true,
+      data: activeShops.map((shop) => ({
+        ...shop,
+        productCount: countMap.get(shop._id.toString()) || 0
+      }))
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Remember the shop selected by a customer
+// @route   POST /api/market/shop/select
+export const selectCustomerShop = async (req, res) => {
+  try {
+    if (req.user.role !== 'customer') {
+      return res.status(403).json({ success: false, message: 'Only customers can select shops' });
+    }
+
+    const shopId = req.body?.shopId?.toString();
+    if (!shopId) {
+      return res.status(400).json({ success: false, message: 'shopId is required' });
+    }
+
+    const shop = await Shop.findById(shopId).select('_id name');
+    if (!shop) {
+      return res.status(404).json({ success: false, message: 'Shop not found' });
+    }
+
+    const customerId = req.user._id.toString();
+    await setCachedJson(customerSelectedShopKey(customerId), {
+      _id: shop._id,
+      name: shop.name
+    }, 1800);
+    await addShopToCustomerCache(customerId, shop._id.toString());
+
+    res.json({
+      success: true,
+      data: { _id: shop._id, name: shop.name },
+      message: 'Selected shop saved'
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc    Get customer's recently selected shop
+// @route   GET /api/market/shop/selected
+export const getSelectedCustomerShop = async (req, res) => {
+  try {
+    if (req.user.role !== 'customer') {
+      return res.status(403).json({ success: false, message: 'Only customers can view their selected shop' });
+    }
+    const data = await getCachedJson(customerSelectedShopKey(req.user._id.toString()));
+    res.json({ success: true, data: data || null });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
 };
 
 // @desc    List all active suppliers for customers
@@ -179,7 +275,10 @@ export const placeOrder = async (req, res) => {
         notes
       });
       createdOrders.push(order);
+      await addShopToCustomerCache(req.user._id.toString(), group.shop.toString());
     }
+
+    await deleteCachedKeys(customerOrdersKey(req.user._id.toString()));
 
     res.status(201).json({
       success: true,
@@ -199,12 +298,19 @@ export const getMyOrders = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Only customers can view this' });
     }
 
+    const cacheKey = customerOrdersKey(req.user._id.toString());
+    const cachedOrders = await getCachedJson(cacheKey);
+    if (cachedOrders) {
+      return res.json({ success: true, data: cachedOrders, cached: true });
+    }
+
     const orders = await Order.find({ customerUser: req.user._id })
       .populate('supplier', 'name phone')
       .sort({ createdAt: -1 })
       .limit(200);
 
-    res.json({ success: true, data: orders });
+    await setCachedJson(cacheKey, orders, 300);
+    res.json({ success: true, data: orders, cached: false });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -273,6 +379,8 @@ export const updateOrderStatus = async (req, res) => {
     const previousStatus = order.status;
     order.status = status;
     await order.save();
+
+    await deleteCachedKeys(customerOrdersKey(order.customerUser.toString()));
 
     if (previousStatus !== status) {
       await notificationDbc.createNotification({

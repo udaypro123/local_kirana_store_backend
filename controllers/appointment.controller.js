@@ -7,9 +7,12 @@ import * as appointmentDbc from '../dbc/appointment.dbc.js';
 import * as notificationDbc from '../dbc/notification.dbc.js';
 import searchPattern from '../utils/searchPattern.js';
 import BusinessCategory from '../models/BusinessCategory.models.js';
+import { getCachedJson, setCachedJson } from '../services/cache.service.js';
+import { customerNearbyShopsKey } from '../cache/cacheKeys.js';
 
 const NEARBY_SHOP_DISTANCE_OPTIONS_KM = [1, 2, 3, 4, 5, 10];
 const getNearbyShopDistanceKm = (value) => {
+  if (value === 'all') return null;
   if (value === undefined) return 5;
   const distanceKm = Number(value);
   if (!NEARBY_SHOP_DISTANCE_OPTIONS_KM.includes(distanceKm)) {
@@ -23,12 +26,58 @@ const getNearbyShopDistanceKm = (value) => {
 export const getAllShops = asyncHandler(async (req, res) => {
   const distanceKm = getNearbyShopDistanceKm(req.query.distanceKm);
   const coordinates = req.user.location?.coordinates;
-  if (!coordinates || coordinates.length !== 2) {
+  if (distanceKm !== null && (!coordinates || coordinates.length !== 2)) {
     return res.json({ success: true, data: [] });
   }
 
-  const shops = await appointmentDbc.listActiveShops(coordinates, undefined, distanceKm);
-  return res.json({ success: true, data: shops });
+  const customerId = req.user?._id?.toString();
+  const cacheKey = customerId
+    ? customerNearbyShopsKey(customerId, distanceKm === null ? 'all' : String(distanceKm))
+    : null;
+  if (cacheKey) {
+    const cachedShops = await getCachedJson(cacheKey);
+    if (cachedShops) {
+      return res.json({ success: true, data: cachedShops, cached: true });
+    }
+  }
+
+  let shops;
+  if (distanceKm === null) {
+    shops = await Shop.find({ isActive: true })
+      .select('name logo address phone timing businessCategory owner')
+      .populate({
+        path: 'owner',
+        match: { role: 'shopOwner', isActive: true },
+        select: 'name'
+      })
+      .populate('businessCategory', 'name nameHi slug')
+      .sort({ name: 1 })
+      .lean();
+    shops = shops
+      .filter((shop) => shop.owner)
+      .map((shop) => ({ ...shop, productCount: 0 }));
+
+    const shopIds = shops.map((shop) => shop._id);
+    if (shopIds.length) {
+      const counts = await Product.aggregate([
+        { $match: { shop: { $in: shopIds }, isActive: true } },
+        { $group: { _id: '$shop', count: { $sum: 1 } } }
+      ]);
+      const countMap = new Map(counts.map(({ _id, count }) => [_id.toString(), count]));
+      shops = shops.map((shop) => ({
+        ...shop,
+        productCount: countMap.get(shop._id.toString()) || 0
+      }));
+    }
+  } else {
+    shops = await appointmentDbc.listActiveShops(
+      coordinates,
+      undefined,
+      distanceKm
+    );
+  }
+  if (cacheKey) await setCachedJson(cacheKey, shops, 120);
+  return res.json({ success: true, data: shops, cached: false });
 });
 
 // @desc    Get nearby shops by business category (customer)

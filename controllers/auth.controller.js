@@ -6,12 +6,14 @@ import Shop from '../models/Shop.models.js';
 import asyncHandler from '../utils/asyncHandler.js';
 import controllerError from '../utils/controllerError.js';
 import * as authDbc from '../dbc/auth.dbc.js';
+import { deleteCachedKeys, getCachedJson, setCachedJson } from '../services/cache.service.js';
+import { userProfileKey } from '../cache/cacheKeys.js';
 
 const { setAuthCookie, clearAuthCookie } = __cjsModule0;
 
 
 
-const { forwardGeocode, ReverseGeocodingError } = __cjsModule1;
+const { forwardGeocode, reverseGeocode, ReverseGeocodingError } = __cjsModule1;
 
 // @desc    Public customer registration
 // @route   POST /api/auth/register
@@ -46,6 +48,19 @@ export const register = async (req, res) => {
 
     setAuthCookie(res, user);
 
+    await setCachedJson(userProfileKey(user._id.toString()), {
+      _id: user._id,
+      name: user.name,
+      phone: user.phone,
+      role: user.role,
+      permissions: user.permissions || [],
+      shop: user.shop || null,
+      supplierProfile: user.supplierProfile || null,
+      location: user.location || undefined,
+      address: user.address || undefined,
+      isActive: user.isActive
+    }, 900);
+
     res.status(201).json({
       success: true,
       message: 'Customer registration successful',
@@ -56,6 +71,8 @@ export const register = async (req, res) => {
           phone: user.phone,
           role: user.role,
           permissions: user.permissions || [],
+          location: user.location || undefined,
+          address: user.address || undefined,
           shop: null
         }
       }
@@ -222,6 +239,20 @@ export const login = async (req, res) => {
 
     setAuthCookie(res, user);
 
+    await setCachedJson(userProfileKey(user._id.toString()), {
+      _id: user._id,
+      name: user.name,
+      phone: user.phone,
+      role: user.role,
+      permissions: user.permissions || [],
+      shop: user.shop || null,
+      supplierProfile: user.supplierProfile || null,
+      location: user.location || undefined,
+      address: user.address || undefined,
+      isActive: user.isActive,
+      lastLogin: user.lastLogin
+    }, 900);
+
     res.json({
       success: true,
       message: 'Login successful',
@@ -233,6 +264,8 @@ export const login = async (req, res) => {
           role: user.role,
           permissions: user.permissions || [],
           supplierProfile: user.supplierProfile || null,
+          location: user.location || undefined,
+          address: user.address || undefined,
           shop: user.shop
         }
       }
@@ -307,6 +340,20 @@ export const verifyOTP = async (req, res) => {
 
     setAuthCookie(res, user);
 
+    await setCachedJson(userProfileKey(user._id.toString()), {
+      _id: user._id,
+      name: user.name,
+      phone: user.phone,
+      role: user.role,
+      permissions: user.permissions || [],
+      shop: user.shop || null,
+      supplierProfile: user.supplierProfile || null,
+      location: user.location || undefined,
+      address: user.address || undefined,
+      isActive: user.isActive,
+      lastLogin: user.lastLogin
+    }, 900);
+
     res.json({
       success: true,
       message: 'OTP verified, login successful',
@@ -318,6 +365,8 @@ export const verifyOTP = async (req, res) => {
           role: user.role,
           permissions: user.permissions || [],
           supplierProfile: user.supplierProfile || null,
+          location: user.location || undefined,
+          address: user.address || undefined,
           shop: user.shop
         }
       }
@@ -372,12 +421,23 @@ export const forgotPassword = async (req, res) => {
 // @route   GET /api/auth/me
 export const getMe = async (req, res) => {
   try {
-    const user = await User.findById(req.user._id)
+    const profileKey = userProfileKey(req.user._id.toString());
+    const cachedProfile = await getCachedJson(profileKey);
+    if (cachedProfile) {
+      return res.json({ success: true, data: cachedProfile, cached: true });
+    }
+
+    let user = await User.findById(req.user._id)
       .select('name phone role permissions shop supplierProfile location address isActive lastLogin createdAt')
       .populate('shop');
+
+    const profile = user?.toObject ? user.toObject() : user;
+    await setCachedJson(profileKey, profile, 900);
+
     res.json({
       success: true,
-      data: user
+      data: profile,
+      cached: false
     });
   } catch (error) {
     return controllerError(res, error);
@@ -389,21 +449,41 @@ export const getMe = async (req, res) => {
 export const updateLocation = async (req, res) => {
   try {
     const { latitude, longitude } = req.body;
-    const location = {
-      type: 'Point',
-      coordinates: [Number(longitude), Number(latitude)]
-    };
+    const location = { type: 'Point', coordinates: [Number(longitude), Number(latitude)] };
+    let address;
+    let addressLookupFailed = false;
+
+    try {
+      address = await reverseGeocode(Number(latitude), Number(longitude));
+    } catch (error) {
+      if (!(error instanceof ReverseGeocodingError)) throw error;
+      addressLookupFailed = true;
+    }
+
+    const update = { $set: { location } };
+    if (address) {
+      update.$set.address = address;
+    } else if (addressLookupFailed) {
+      update.$unset = { address: 1 };
+    }
+
     const user = await User.findByIdAndUpdate(
       req.user._id,
-      { $set: { location } },
+      update,
       { new: true, runValidators: true }
-    ).select('name phone role location');
+    ).select('name phone role location address');
 
     if (!user) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
-    return res.json({ success: true, data: user, message: 'Location saved successfully' });
+    await deleteCachedKeys(userProfileKey(req.user._id.toString()));
+    return res.json({
+      success: true,
+      data: user,
+      addressLookupFailed,
+      message: 'Location saved successfully'
+    });
   } catch (error) {
     return controllerError(res, error);
   }
@@ -463,6 +543,7 @@ export const updateLocationFromAddress = async (req, res) => {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
 
+    await deleteCachedKeys(userProfileKey(req.user._id.toString()));
     return res.json({
       success: true,
       data: user,
@@ -518,6 +599,7 @@ export const deleteAccount = asyncHandler(async (req, res) => {
   user.otp = undefined;
   await user.save();
 
+  await deleteCachedKeys(userProfileKey(req.user._id.toString()));
   clearAuthCookie(res);
   return res.json({ success: true, message: 'Account deactivated successfully' });
 });

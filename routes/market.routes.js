@@ -3,6 +3,9 @@ import { protect, authorize } from '../middleware/auth.middleware.js';
 import {
   getSuppliersForCustomers,
   getProductsForCustomers,
+  getAllShopsForCustomers,
+  selectCustomerShop,
+  getSelectedCustomerShop,
   placeOrder,
   getMyOrders,
   getSupplierOrders,
@@ -16,6 +19,9 @@ router.use(protect);
 
 router.get('/suppliers', getSuppliersForCustomers);
 router.get('/products', getProductsForCustomers);
+router.get('/shops', authorize('customer'), getAllShopsForCustomers);
+router.post('/shop/select', selectCustomerShop);
+router.get('/shop/selected', getSelectedCustomerShop);
 router.post('/orders', placeOrderValidation, placeOrder);
 router.get('/orders/my', getMyOrders);
 router.get('/orders/supplier', authorize('staff', 'admin'), getSupplierOrders);

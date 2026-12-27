@@ -186,6 +186,119 @@ test('does not save a manual address when geocoding finds no match', async () =>
   }
 });
 
+test('updates customer GPS location and replaces the previous address', async () => {
+  const originalFetch = global.fetch;
+  const originalFindByIdAndUpdate = User.findByIdAndUpdate;
+  const originalGeocodingUrl = process.env.REVERSE_GEOCODING_URL;
+  let updates;
+  let requestUrl;
+  const response = {
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    }
+  };
+
+  try {
+    process.env.REVERSE_GEOCODING_URL = 'https://geocoder.example/reverse';
+    global.fetch = async (url) => {
+      requestUrl = new URL(url);
+      return {
+        ok: true,
+        json: async () => ({
+          address: {
+            road: 'New Road',
+            city: 'Jaipur',
+            state: 'Rajasthan',
+            postcode: '302001'
+          }
+        })
+      };
+    };
+    User.findByIdAndUpdate = (_id, update) => {
+      updates = update;
+      return {
+        select: async () => ({ location: update.$set.location, address: update.$set.address })
+      };
+    };
+
+    await authController.updateLocation({
+      body: { latitude: 26.9131, longitude: 75.7889 },
+      user: { _id: 'customer-id' }
+    }, response);
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(requestUrl.searchParams.get('lat'), '26.9131');
+    assert.deepEqual(updates.$set.location, {
+      type: 'Point',
+      coordinates: [75.7889, 26.9131]
+    });
+    assert.deepEqual(updates.$set.address, {
+      street: 'New Road',
+      city: 'Jaipur',
+      state: 'Rajasthan',
+      pincode: '302001'
+    });
+    assert.equal(response.body.addressLookupFailed, false);
+  } finally {
+    global.fetch = originalFetch;
+    User.findByIdAndUpdate = originalFindByIdAndUpdate;
+    if (originalGeocodingUrl === undefined) delete process.env.REVERSE_GEOCODING_URL;
+    else process.env.REVERSE_GEOCODING_URL = originalGeocodingUrl;
+  }
+});
+
+test('clears a stale customer address when GPS reverse geocoding fails', async () => {
+  const originalFetch = global.fetch;
+  const originalFindByIdAndUpdate = User.findByIdAndUpdate;
+  const originalGeocodingUrl = process.env.REVERSE_GEOCODING_URL;
+  let updates;
+  const response = {
+    statusCode: 200,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    }
+  };
+
+  try {
+    process.env.REVERSE_GEOCODING_URL = 'https://geocoder.example/reverse';
+    global.fetch = async () => ({ ok: false, status: 503 });
+    User.findByIdAndUpdate = (_id, update) => {
+      updates = update;
+      return {
+        select: async () => ({ location: update.$set.location })
+      };
+    };
+
+    await authController.updateLocation({
+      body: { latitude: 27.1, longitude: 75.1 },
+      user: { _id: 'customer-id' }
+    }, response);
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.body.addressLookupFailed, true);
+    assert.deepEqual(updates.$set.location.coordinates, [75.1, 27.1]);
+    assert.deepEqual(updates.$unset, { address: 1 });
+  } finally {
+    global.fetch = originalFetch;
+    User.findByIdAndUpdate = originalFindByIdAndUpdate;
+    if (originalGeocodingUrl === undefined) delete process.env.REVERSE_GEOCODING_URL;
+    else process.env.REVERSE_GEOCODING_URL = originalGeocodingUrl;
+  }
+});
+
 test('saves GPS coordinates and the reverse-geocoded shop address together', async () => {
   const originalFetch = global.fetch;
   const originalFindOneAndUpdate = Shop.findOneAndUpdate;

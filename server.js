@@ -31,6 +31,7 @@ import http from 'node:http';
 import connectDB from './config/db.js';
 import errorHandler from './middleware/errorHandler.middleware.js';
 import getCorsOrigins from './utils/corsOrigins.js';
+import { connectRedis } from './config/redis.js';
 
 const { getUploadRoot } = __cjsModule19;
 const { initializeRealtime } = __cjsModule20;
@@ -53,6 +54,7 @@ if (isProduction) {
 const allowedOrigins = getCorsOrigins();
 
 connectDB();
+connectRedis();
 
 // Security middleware
 app.use(helmet());
